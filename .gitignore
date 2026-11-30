@@ -8,6 +8,8 @@ dist/
 dist-electron/
 out/
 release/
+01_Phat hanh/
+02_Ban va/
 tsconfig.tsbuildinfo
 *.exe
 *.dmg

@@ -1,7 +1,7 @@
 import { Filter } from 'lucide-react';
 import type { CopyEngineId, CopyEngineOption, PackMode } from '../../types/framebackup';
 
-export type PostAction = 'drive-report-sleep' | 'drive-report-shutdown' | 'drive-report-only';
+export type PostAction = 'drive-report-sleep' | 'drive-report-shutdown' | 'drive-report-only' | 'upload-only-no-report';
 
 interface RibbonToolbarProps {
   projectName: string;
@@ -126,8 +126,9 @@ export function RibbonToolbar({
             <option value="drive-report-sleep" className="bg-[#202024]">Drive Report + Sleep</option>
             <option value="drive-report-shutdown" className="bg-[#202024]">Drive Report + Shutdown</option>
             <option value="drive-report-only" className="bg-[#202024]">Chỉ tạo Drive Report</option>
+            <option value="upload-only-no-report" className="bg-[#202024]">Chỉ Up Drive (không Report, không Sleep)</option>
           </select>
-          {postAction !== 'drive-report-only' && (
+          {postAction !== 'drive-report-only' && postAction !== 'upload-only-no-report' && (
             <div className="inline-flex items-center gap-1.5 pl-2.5 border-l border-[#2e2e38] text-xs text-zinc-300">
               <span className="text-zinc-400 font-medium">Chờ</span>
               <div className="inline-flex items-center rounded-md overflow-hidden border border-[#3e3e4d] bg-[#1b1b22]">

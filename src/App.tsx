@@ -60,11 +60,11 @@ export default function App() {
   const [drive1Root, setDrive1Root] = useState(() => loadSavedString(STORAGE_KEYS.drive1Path, ''));
   const [drive2Root, setDrive2Root] = useState(() => loadSavedString(STORAGE_KEYS.drive2Path, ''));
 
-  const [driveLink, setDriveLinkState] = useState('');
+  const [driveLinks, setDriveLinks] = useState<Record<string, string>>({});
   const [driveAuth, setDriveAuth] = useState<DriveAuthStatus>({ hasCredentials: false, signedIn: false });
   const [driveAuthModalOpen, setDriveAuthModalOpen] = useState(false);
-  const [driveFolderCheck, setDriveFolderCheck] = useState<DriveFolderCheckResult | null>(null);
-  const [checkingDriveLink, setCheckingDriveLink] = useState(false);
+  const [driveFolderChecks, setDriveFolderChecks] = useState<Record<string, DriveFolderCheckResult | null>>({});
+  const [checkingDriveLinks, setCheckingDriveLinks] = useState<Record<string, boolean>>({});
   const [projectName, setProjectName] = useState(() => `${getTodayDateString().replace(/-/g, '.')}.New_Show`);
 
   const [targetDate, setTargetDate] = useState(getTodayDateString);
@@ -74,6 +74,10 @@ export default function App() {
   );
   const [uploadPack, setUploadPack] = useState<UploadPackChoice>(() =>
     loadSavedString(STORAGE_KEYS.uploadOnlyPack, 'pack') === 'none' ? 'none' : 'pack'
+  );
+  const [packOutputDir, setPackOutputDir] = useState<string>(() => loadSavedString(STORAGE_KEYS.packOutputDir, ''));
+  const [deletePackAfterUpload, setDeletePackAfterUpload] = useState<boolean>(() =>
+    loadSavedFlag(STORAGE_KEYS.deletePackAfterUpload, true)
   );
   const [postAction, setPostAction] = useState<PostAction>(
     () => (loadSavedString(STORAGE_KEYS.postAction, 'drive-report-sleep') as PostAction) || 'drive-report-sleep'
@@ -124,13 +128,15 @@ export default function App() {
       [STORAGE_KEYS.copyEngine]: copyEngine,
       [STORAGE_KEYS.packMode]: packMode,
       [STORAGE_KEYS.uploadOnlyPack]: uploadPack,
+      [STORAGE_KEYS.packOutputDir]: packOutputDir,
+      [STORAGE_KEYS.deletePackAfterUpload]: deletePackAfterUpload,
       [STORAGE_KEYS.postAction]: postAction,
       [STORAGE_KEYS.postDelayMin]: postDelayMin,
       [STORAGE_KEYS.backupHistory]: historyItems.slice(0, BACKUP_HISTORY_LIMIT),
       [STORAGE_KEYS.visibleExts]: visibleExtensions,
       [STORAGE_KEYS.includeSidecarXml]: includeSidecarXml,
     });
-  }, [drive1Root, drive2Root, copyEngine, packMode, uploadPack, postAction, postDelayMin, historyItems, visibleExtensions, includeSidecarXml]);
+  }, [drive1Root, drive2Root, copyEngine, packMode, uploadPack, packOutputDir, deletePackAfterUpload, postAction, postDelayMin, historyItems, visibleExtensions, includeSidecarXml]);
 
   const loadSystemData = useCallback(async () => {
     if (!window.frameBackup) return;
@@ -190,80 +196,86 @@ export default function App() {
     });
   }, [drivesRef, tabsRef, activeTabRef, statusesRef, showToast]);
 
-  const driveLinkRef = useLatestRef(driveLink);
+  const driveLinksRef = useLatestRef(driveLinks);
   /** `silent`: tự kiểm tra (dán link / sau khi up) — chỉ đổi trạng thái ở Cột 4, không bật thông báo. */
-  const checkDriveLink = useCallback(
-    async (linkOverride?: string, silent = false): Promise<DriveFolderCheckResult | null> => {
+  const checkDriveLinkForTab = useCallback(
+    async (tabId: string, linkOverride?: string, silent = false): Promise<DriveFolderCheckResult | null> => {
       if (!window.frameBackup) return null;
-      const target = (linkOverride ?? driveLinkRef.current).trim();
+      const target = (linkOverride ?? driveLinksRef.current[tabId] ?? '').trim();
       if (!target) {
         if (!silent) showToast('Hãy dán link thư mục Google Drive trước khi kiểm tra.');
         return null;
       }
-      setCheckingDriveLink(true);
+      setCheckingDriveLinks((prev) => ({ ...prev, [tabId]: true }));
       try {
         const res = await window.frameBackup.checkDriveFolder(target);
-        setDriveFolderCheck(res);
+        setDriveFolderChecks((prev) => ({ ...prev, [tabId]: res }));
         if (silent) return res;
         if (res.ok) showToast(`✅ Kết nối thư mục Drive "${res.folderName}" — Quyền Editor OK!`);
         else if (res.error) showToast(`⚠️ ${res.error}`);
         return res;
       } finally {
-        setCheckingDriveLink(false);
+        setCheckingDriveLinks((prev) => ({ ...prev, [tabId]: false }));
       }
     },
-    [driveLinkRef, showToast]
+    [driveLinksRef, showToast]
   );
 
   // ---- v1.4: chọn / cấp quyền thư mục Drive bằng Google Picker (quyền drive.file) ----
   const [pickingDriveFolder, setPickingDriveFolder] = useState(false);
-  const pickDriveFolder = useCallback(async () => {
-    const api = window.frameBackup;
-    if (!api?.pickDriveFolder) return;
-    setPickingDriveFolder(true);
-    try {
-      const startId = parseGoogleDriveFolderId(driveLinkRef.current) ?? undefined;
-      const res = await api.pickDriveFolder(startId, loadSavedString(STORAGE_KEYS.loginBrowser, 'system'));
-      if (!res.ok || !res.folderId) {
-        if (!res.cancelled && res.error) showToast(`⚠️ ${res.error}`);
-        return;
+  const pickDriveFolderForTab = useCallback(
+    async (tabId: string) => {
+      const api = window.frameBackup;
+      if (!api?.pickDriveFolder) return;
+      setPickingDriveFolder(true);
+      try {
+        const startId = parseGoogleDriveFolderId(driveLinksRef.current[tabId] ?? '') ?? undefined;
+        const res = await api.pickDriveFolder(startId, loadSavedString(STORAGE_KEYS.loginBrowser, 'system'));
+        if (!res.ok || !res.folderId) {
+          if (!res.cancelled && res.error) showToast(`⚠️ ${res.error}`);
+          return;
+        }
+        const link = `https://drive.google.com/drive/folders/${res.folderId}`;
+        setDriveLinks((prev) => ({ ...prev, [tabId]: link }));
+        setDriveFolderChecks((prev) => ({ ...prev, [tabId]: null }));
+        showToast(`✅ Đã cấp quyền thư mục Drive "${res.folderName ?? res.folderId}".`);
+        await checkDriveLinkForTab(tabId, link, true);
+      } finally {
+        setPickingDriveFolder(false);
       }
-      const link = `https://drive.google.com/drive/folders/${res.folderId}`;
-      setDriveLinkState(link);
-      setDriveFolderCheck(null);
-      showToast(`✅ Đã cấp quyền thư mục Drive "${res.folderName ?? res.folderId}".`);
-      await checkDriveLink(link, true);
-    } finally {
-      setPickingDriveFolder(false);
-    }
-  }, [driveLinkRef, checkDriveLink, showToast]);
+    },
+    [driveLinksRef, checkDriveLinkForTab, showToast]
+  );
 
   // ---- v1.4: 1 nút "Check" — kiểm tra; app chưa có quyền ghi thì tự mở bảng chọn thư mục của Google ----
-  const checkDriveAccess = useCallback(async () => {
-    const link = driveLinkRef.current.trim();
-    if (!link) {
-      if (driveAuth.signedIn) await pickDriveFolder();
-      else showToast('Hãy đăng nhập Google và dán link thư mục Drive trước.');
-      return;
-    }
-    const res = await checkDriveLink(link, true);
-    if (!res) return;
-    if (res.ok) showToast(`✅ Kết nối thư mục Drive "${res.folderName}" — Quyền Editor OK!`);
-    else if (res.needsPick && driveAuth.signedIn) {
-      showToast('🔑 App chưa có quyền ghi vào thư mục này — đang mở bảng chọn của Google, anh bấm "Chọn" 1 lần.');
-      await pickDriveFolder();
-    } else if (res.error) showToast(`⚠️ ${res.error}`);
-  }, [driveLinkRef, driveAuth, checkDriveLink, pickDriveFolder, showToast]);
+  const checkDriveAccessForTab = useCallback(
+    async (tabId: string) => {
+      const link = (driveLinksRef.current[tabId] ?? '').trim();
+      if (!link) {
+        if (driveAuth.signedIn) await pickDriveFolderForTab(tabId);
+        else showToast('Hãy đăng nhập Google và dán link thư mục Drive trước.');
+        return;
+      }
+      const res = await checkDriveLinkForTab(tabId, link, true);
+      if (!res) return;
+      if (res.ok) showToast(`✅ Kết nối thư mục Drive "${res.folderName}" — Quyền Editor OK!`);
+      else if (res.needsPick && driveAuth.signedIn) {
+        showToast('🔑 App chưa có quyền ghi vào thư mục này — đang mở bảng chọn của Google, anh bấm "Chọn" 1 lần.');
+        await pickDriveFolderForTab(tabId);
+      } else if (res.error) showToast(`⚠️ ${res.error}`);
+    },
+    [driveLinksRef, driveAuth, checkDriveLinkForTab, pickDriveFolderForTab, showToast]
+  );
 
-
-
-  // Đã đăng nhập + dán link hợp lệ => tự kiểm tra thư mục
-  const parsedDriveFolderId = useMemo(() => parseGoogleDriveFolderId(driveLink), [driveLink]);
+  // Đã đăng nhập + dán link hợp lệ ở tab đang mở => tự kiểm tra thư mục
+  const activeDriveLink = driveLinks[activeTabId] ?? '';
+  const parsedActiveDriveFolderId = useMemo(() => parseGoogleDriveFolderId(activeDriveLink), [activeDriveLink]);
   useEffect(() => {
-    if (!driveAuth.signedIn || !parsedDriveFolderId) return;
-    const timer = setTimeout(() => void checkDriveLink(driveLinkRef.current, true), 600);
+    if (!driveAuth.signedIn || !parsedActiveDriveFolderId) return;
+    const targetTab = activeTabId;
+    const timer = setTimeout(() => void checkDriveLinkForTab(targetTab, driveLinksRef.current[targetTab], true), 600);
     return () => clearTimeout(timer);
-  }, [driveAuth.signedIn, parsedDriveFolderId, checkDriveLink, driveLinkRef]);
+  }, [driveAuth.signedIn, parsedActiveDriveFolderId, activeTabId, checkDriveLinkForTab, driveLinksRef]);
 
   // ---- Chạy nhiều thẻ: song song / xếp hàng / hỏi (v1.4) ----
   const activeRunsRef = useRef<Set<Promise<void>>>(new Set());
@@ -339,8 +351,9 @@ export default function App() {
     (tabId: string, entry: Omit<BackupHistoryItem, 'id' | 'completedAt'>, allowPowerAction: boolean) => {
       const item: BackupHistoryItem = { id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, completedAt: Date.now(), ...entry };
       setHistoryItems((prev) => [item, ...prev.slice(0, BACKUP_HISTORY_LIMIT - 1)]);
+      const noPowerAction = postActionRef.current === 'drive-report-only' || postActionRef.current === 'upload-only-no-report';
       if (!allowPowerAction) {
-        if (postActionRef.current !== 'drive-report-only') {
+        if (!noPowerAction) {
           showToast('⚠️ Báo cáo chưa "AN TOÀN" — không tự Sleep/Shutdown. Hãy xem báo cáo.');
         }
         return;
@@ -349,7 +362,7 @@ export default function App() {
         ([id, st]) => id !== tabId && st && (st.running || st.waiting || st.watching)
       );
       if (othersBusy) {
-        if (postActionRef.current !== 'drive-report-only') showToast('ℹ️ Còn thẻ khác đang chạy — chưa Sleep/Shutdown.');
+        if (!noPowerAction) showToast('ℹ️ Còn thẻ khác đang chạy — chưa Sleep/Shutdown.');
         return;
       }
       if (postActionRef.current === 'drive-report-sleep') setPendingPowerAction('sleep');
@@ -360,7 +373,7 @@ export default function App() {
 
   const verifiedCardRootsRef = useRef<Set<string>>(new Set());
 
-  const shared: SharedWorkspace = {
+  const sharedBase = {
     drives,
     projectName,
     targetDate,
@@ -375,21 +388,15 @@ export default function App() {
     drive2Root,
     setDrive1Root,
     setDrive2Root,
-    driveLink,
-    setDriveLink: (v) => {
-      setDriveLinkState(v);
-      setDriveFolderCheck(null);
-    },
     driveAuth,
-    driveFolderCheck,
-    checkingDriveLink,
-    checkDriveLink,
-    pickDriveFolder,
-    checkDriveAccess,
     pickingDriveFolder,
     openDriveAuth: () => setDriveAuthModalOpen(true),
     uploadPack,
     setUploadPack,
+    packOutputDir,
+    setPackOutputDir,
+    deletePackAfterUpload,
+    setDeletePackAfterUpload,
     layout,
     activityLogs,
     showToast,
@@ -402,17 +409,31 @@ export default function App() {
     verifiedCardRoots: verifiedCardRootsRef.current,
   };
 
+  const sharedForTab = (tabId: string): SharedWorkspace => ({
+    ...sharedBase,
+    driveLink: driveLinks[tabId] ?? '',
+    setDriveLink: (v) => {
+      setDriveLinks((prev) => ({ ...prev, [tabId]: v }));
+      setDriveFolderChecks((prev) => ({ ...prev, [tabId]: null }));
+    },
+    driveFolderCheck: driveFolderChecks[tabId] ?? null,
+    checkingDriveLink: Boolean(checkingDriveLinks[tabId]),
+    checkDriveLink: (linkOverride, silent) => checkDriveLinkForTab(tabId, linkOverride, silent),
+    pickDriveFolder: () => pickDriveFolderForTab(tabId),
+    checkDriveAccess: () => checkDriveAccessForTab(tabId),
+  });
+
   const addTab = () => {
     const id = newTabId();
-    const letter = String.fromCharCode(65 + (tabs.length % 26));
     // Gợi ý thẻ: ổ rời chưa có khu vực nào dùng
     const used = new Set(Object.values(statuses).map((s) => s?.cardPath.toLowerCase()));
     const freeCard = drives.find((d) => d.isRemovable && !used.has(d.mountPath.toLowerCase()));
-    setTabs((prev) => [
-      // Từ thẻ thứ 2: mỗi thẻ vào thư mục máy riêng để file trùng tên giữa 2 máy không đè nhau
-      ...prev.map((t, i) => (prev.length === 1 && i === 0 && !t.camFolder && !statuses[t.id]?.cardPath ? { ...t, camFolder: 'Cam A' } : t)),
-      { id, camFolder: `Cam ${letter}` },
-    ]);
+    // Mặc định để trống camFolder để giữ nguyên tên thư mục từ ổ cứng; sao chép sẵn link Drive của tab đang mở (nhưng sửa độc lập)
+    setTabs((prev) => [...prev, { id, camFolder: '' }]);
+    const currentLink = driveLinks[activeTabId] ?? '';
+    if (currentLink) {
+      setDriveLinks((prev) => ({ ...prev, [id]: currentLink }));
+    }
     if (freeCard) setInitialSources((prev) => ({ ...prev, [id]: freeCard.mountPath }));
     setActiveTabId(id);
     void loadSystemData();
@@ -430,6 +451,21 @@ export default function App() {
       return next;
     });
     setStatuses((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setDriveLinks((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setDriveFolderChecks((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setCheckingDriveLinks((prev) => {
       const next = { ...prev };
       delete next[id];
       return next;
@@ -493,7 +529,7 @@ export default function App() {
           tab={t}
           active={t.id === activeTabId}
           tabCount={tabs.length}
-          shared={shared}
+          shared={sharedForTab(t.id)}
           progress={storesRef.current[t.id]}
           initialSource={initialSources[t.id]}
           cardInsert={cardInserts[t.id]}

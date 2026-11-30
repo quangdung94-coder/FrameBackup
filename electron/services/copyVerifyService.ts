@@ -301,40 +301,49 @@ export async function runCopyAndVerify(
           signal,
         });
 
-        // Tự verify sau engine ngoài: đủ file, đúng dung lượng, XXHash64 khớp nguồn.
+        // Tự verify sau engine ngoài:
+        // - TeraCopy / FastCopy đã có cơ chế verify riêng => chỉ kiểm tra nhanh đủ file + đúng dung lượng (không đọc lại thẻ nhớ).
+        // - Các engine khác (Robocopy, rsync, ditto) => verify XXHash64 từng file.
+        const engineHasOwnVerify = requestedEngine === 'teracopy' || requestedEngine === 'fastcopy';
         let checkedBytes = 0;
         const verifyStartedAt = Date.now();
         for (const file of filesToCopy) {
           if (signal.aborted) throw cancelledError();
           const dest = plan.preferredDest.get(file.fullPath)!;
-          emit({
-            status: 'verifying',
-            currentFile: `Verify XXHash64 sau ${found.name}: ${file.name}`,
-            filesCompleted: verifiedFiles,
-            totalFiles,
-            skippedFiles,
-            resumedFiles: 0,
-            verifiedFiles,
-            bytesCopied: checkedBytes,
-            totalBytes,
-            percent: calcPercent(checkedBytes, totalBytes),
-            speedMBs: calcSpeedMBs(checkedBytes, verifyStartedAt),
-          });
+          if (!engineHasOwnVerify) {
+            emit({
+              status: 'verifying',
+              currentFile: `Verify XXHash64 sau ${found.name}: ${file.name}`,
+              filesCompleted: verifiedFiles,
+              totalFiles,
+              skippedFiles,
+              resumedFiles: 0,
+              verifiedFiles,
+              bytesCopied: checkedBytes,
+              totalBytes,
+              percent: calcPercent(checkedBytes, totalBytes),
+              speedMBs: calcSpeedMBs(checkedBytes, verifyStartedAt),
+            });
+          }
           const st = await statOrNull(dest);
           if (!st || !st.isFile()) throw new Error(`${found.name} báo xong nhưng thiếu file ở đích: ${file.name}`);
           if (st.size !== file.sizeBytes) throw new Error(`${found.name} chép sai dung lượng: ${file.name}`);
-          // Đích vừa được engine ngoài ghi => luôn đọc lại đích, không dùng sổ
-          forgetHash(dest);
-          const [a, b] = await Promise.all([hashWithLedger(file.fullPath, signal), hashFileXx64(dest, signal)]);
-          if (a.hash !== b) throw new Error(`Lỗi toàn vẹn dữ liệu (XXHash64 không khớp) sau ${found.name}: ${file.name}`);
-          rememberHash(dest, st.size, st.mtimeMs, b);
+          if (!engineHasOwnVerify) {
+            // Đích vừa được engine ngoài ghi => luôn đọc lại đích, không dùng sổ
+            forgetHash(dest);
+            const [a, b] = await Promise.all([hashWithLedger(file.fullPath, signal), hashFileXx64(dest, signal)]);
+            if (a.hash !== b) throw new Error(`Lỗi toàn vẹn dữ liệu (XXHash64 không khớp) sau ${found.name}: ${file.name}`);
+            rememberHash(dest, st.size, st.mtimeMs, b);
+          }
           verifiedFiles += 1;
           checkedBytes += file.sizeBytes;
         }
 
         emit({
           status: 'completed',
-          currentFile: `Hoàn tất bằng ${found.name} + Verify XXHash64 100%`,
+          currentFile: engineHasOwnVerify
+            ? `Hoàn tất bằng ${found.name} (đủ ${totalFiles} file & đúng dung lượng)`
+            : `Hoàn tất bằng ${found.name} + Verify XXHash64 100%`,
           filesCompleted: totalFiles,
           totalFiles,
           skippedFiles,

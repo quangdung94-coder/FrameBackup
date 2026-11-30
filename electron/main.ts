@@ -4,6 +4,7 @@ import { createIpcContext, registerIpcHandlers, shutdownBackgroundJobs } from '.
 import { initGoogleDriveStorage } from './services/googleDriveService';
 import { flushShotDateCache, initShotDateCache } from './services/shotDateCache';
 import { stopDriveWatcher } from './services/driveWatcher';
+import { cleanupOrphanPackTempDirs } from './services/packagingService';
 import { initVerifyLedger } from './services/verifyLedger';
 
 let mainWindow: BrowserWindow | null = null;
@@ -83,6 +84,7 @@ if (!gotSingleInstanceLock) {
       path.join(app.getAppPath(), 'build'), // npm run dev: build/google-oauth-client.json
     ]);
     registerIpcHandlers(createIpcContext(() => mainWindow));
+    void cleanupOrphanPackTempDirs();
     createWindow();
 
     app.on('activate', () => {

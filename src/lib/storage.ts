@@ -18,6 +18,8 @@ export const STORAGE_KEYS = {
   filterCopyVisible: 'fb_filter_copy_visible',
   loginBrowser: 'fb_login_browser',
   uploadOnlyPack: 'fb_upload_only_pack',
+  packOutputDir: 'fb_pack_output_dir',
+  deletePackAfterUpload: 'fb_delete_pack_after_upload',
   sequentialRuns: 'fb_sequential_runs',
   /** v1.4: khi chạy thẻ thứ hai lúc thẻ khác còn chạy: 'ask' | 'parallel' | 'queue'. */
   parallelChoice: 'fb_parallel_choice',

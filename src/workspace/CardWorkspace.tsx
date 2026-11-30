@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, Clock, CloudUpload, Eye, Play, Zap } from 'lucide-react';
+import { AlertTriangle, Check, Clock, CloudUpload, Eye, FolderOpen, Play, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NameDialog, PropertiesDialog, type NamePrompt } from '../components/files/FileDialogs';
 import { CardColumn, type CardMode } from '../components/columns/CardColumn';
@@ -112,6 +112,7 @@ export function CardWorkspace({ tab, active, tabCount, shared, progress, initial
   const [isRunning, setIsRunning] = useState(false);
   const [waitingSlot, setWaitingSlot] = useState(false);
   const [watching, setWatching] = useState(false);
+  const [includeDrive2, setIncludeDrive2] = useState(true);
   const [copyingCardToD1, setCopyingCardToD1] = useState(false);
   const [autoUploadAfterD1, setAutoUploadAfterD1] = useState(false);
   const autoUploadAfterD1Ref = useRef(false);
@@ -533,7 +534,10 @@ export function CardWorkspace({ tab, active, tabCount, shared, progress, initial
     const { shared: sh, drive2View: d2View, showName: show, tab: t } = latest.current;
     // Ổ 2: chép cả thư mục nguồn vào thư mục đang mở ở Ổ 2 (giống dán thư mục trong Explorer)
     const d2Dir = d2View ? folderCopyTarget(sourceOnDrive1, d2View) : '';
-    const stagingName = t.camFolder.trim() ? `${show}_${t.camFolder.trim()}` : show;
+    const folderNameOnDisk = baseNameOf(trimTrailingSeparators(sourceOnDrive1)) || show;
+    const camSub = t.camFolder.trim();
+    const stagingName = camSub ? `${folderNameOnDisk}_${camSub}` : folderNameOnDisk;
+    const reportProjectName = camSub ? `${folderNameOnDisk} · ${camSub}` : folderNameOnDisk;
     const end = await beginRun();
     if (!end) return;
     try {
@@ -564,6 +568,7 @@ export function CardWorkspace({ tab, active, tabCount, shared, progress, initial
         reportDrive1Dir: sourceOnDrive1,
         reportDrive2Dir: d2Dir || undefined,
         stagingName,
+        reportProjectName,
         camFolder: t.camFolder,
         packMode: opts.packMode ?? sh.packMode,
         shared: sh,
@@ -578,10 +583,33 @@ export function CardWorkspace({ tab, active, tabCount, shared, progress, initial
         onMediaReport: setMediaReport,
         onBackupReport: setBackupReport,
       });
-      if (flow.aborted || !flow.report || !flow.media || !flow.packRes || !flow.driveInfo) return;
+      if (flow.aborted || !flow.packRes || !flow.driveInfo) return;
 
       await sh.reloadSystem();
       await refreshDrive1View();
+      if (!flow.report) {
+        showToast(
+          flow.driveInfo.status === 'uploaded'
+            ? `✅ Đã upload ${flow.packRes.sourceFiles ?? 0} file lên Google Drive (không tạo Report, không Sleep/Shutdown).`
+            : `ℹ️ Chưa up Drive${flow.canUpload ? '' : ': hãy đăng nhập & dán link ở Cột 4'}`
+        );
+        if (flow.driveInfo.status === 'failed' || flow.driveInfo.status === 'cancelled') return;
+        sh.finishJob(
+          jobId,
+          {
+            projectName: reportProjectName,
+            totalFiles: flow.packRes.sourceFiles ?? 0,
+            totalBytes: flow.packRes.sourceBytes ?? 0,
+            drive1Path: sourceOnDrive1,
+            drive2BackedUp: drive2VerifiedNow,
+            driveUploaded: flow.driveInfo.status === 'uploaded',
+            driveWebLink: flow.webLink,
+            verdict: 'ok',
+          },
+          false
+        );
+        return;
+      }
       const ok = flow.report.verdict === 'ok';
       showToast(
         flow.driveInfo.status === 'uploaded'
@@ -592,9 +620,9 @@ export function CardWorkspace({ tab, active, tabCount, shared, progress, initial
       sh.finishJob(
         jobId,
         {
-          projectName: t.camFolder.trim() ? `${show} / ${t.camFolder.trim()}` : show,
-          totalFiles: flow.media.totalFiles,
-          totalBytes: flow.media.totalBytes,
+          projectName: reportProjectName,
+          totalFiles: flow.media?.totalFiles ?? flow.packRes.sourceFiles ?? 0,
+          totalBytes: flow.media?.totalBytes ?? flow.packRes.sourceBytes ?? 0,
           drive1Path: sourceOnDrive1,
           drive2BackedUp: drive2VerifiedNow || flow.report.boxes[2]?.state === 'ok',
           driveUploaded: flow.driveInfo.status === 'uploaded',
@@ -668,7 +696,7 @@ export function CardWorkspace({ tab, active, tabCount, shared, progress, initial
       showToast('❌ Ổ 1 không đủ dung lượng trống để chứa thẻ nhớ này! Hãy dọn ổ hoặc chọn ổ khác.');
       return;
     }
-    if (drive2View && d2Insufficient) {
+    if (includeDrive2 && drive2View && d2Insufficient) {
       showToast('❌ Ổ 2 (Sao lưu) không đủ dung lượng trống! Hãy chọn ổ sao lưu khác.');
       return;
     }
@@ -702,10 +730,14 @@ export function CardWorkspace({ tab, active, tabCount, shared, progress, initial
       end();
     }
     await runAfterDrive1(d1Dir, {
+      skipStep2: !includeDrive2,
       card: cardRecordFrom(res1),
       skippedOldFiles: dateFilterMode === 'target-only' ? res1.skippedFiles : 0,
       keptMismatchFiles: dateFilterMode === 'all' ? countMismatchFiles(dateGroups) : 0,
-      notes: selectedPaths.length > 0 ? [`Chỉ chép ${selectedPaths.length} mục đang chọn trên thẻ.`] : [],
+      notes: [
+        ...(selectedPaths.length > 0 ? [`Chỉ chép ${selectedPaths.length} mục đang chọn trên thẻ.`] : []),
+        ...(!includeDrive2 ? ['Chạy thẳng Thẻ ➔ Ổ 1 ➔ Google Drive (bỏ qua Ổ 2).'] : []),
+      ],
     });
   };
 
@@ -739,12 +771,17 @@ export function CardWorkspace({ tab, active, tabCount, shared, progress, initial
       setBackupReport(null);
       try {
         await keepAwake();
-        const stagingName = tab.camFolder.trim() ? `${showName}_${tab.camFolder.trim()}` : showName;
+        const diskTarget = pathsToUse.length === 1 ? pathsToUse[0] : source;
+        const folderNameOnDisk = baseNameOf(trimTrailingSeparators(diskTarget)) || showName;
+        const camSub = tab.camFolder.trim();
+        const stagingName = camSub ? `${folderNameOnDisk}_${camSub}` : folderNameOnDisk;
+        const reportProjectName = camSub ? `${folderNameOnDisk} · ${camSub}` : folderNameOnDisk;
         const flow = await runPackUploadAndReport({
           jobId,
           sourceDir: source,
-          reportDrive1Dir: pathsToUse.length === 1 ? pathsToUse[0] : source,
+          reportDrive1Dir: diskTarget,
           stagingName,
+          reportProjectName,
           camFolder: tab.camFolder,
           packMode,
           selectedFilePaths: pathsToUse,
@@ -763,28 +800,30 @@ export function CardWorkspace({ tab, active, tabCount, shared, progress, initial
           showToast('Không có file nào trong các mục đang chọn ở Ổ 1 để upload.');
           return;
         }
-        if (flow.aborted || !flow.report || !flow.media || !flow.driveInfo || !flow.packRes) return;
+        if (flow.aborted || !flow.driveInfo || !flow.packRes) return;
         if (flow.driveInfo.status === 'uploaded') {
           await shared.reloadSystem();
           showToast(
-            `✅ Đã upload ${flow.packRes.sourceFiles ?? 0} file từ Ổ 1 (${
-              packMode === 'none' ? 'không nén' : 'có nén'
-            }) + báo cáo PDF & 2 Thumbnail lên Google Drive!`
+            flow.report
+              ? `✅ Đã upload ${flow.packRes.sourceFiles ?? 0} file từ Ổ 1 (${
+                  packMode === 'none' ? 'không nén' : 'có nén'
+                }) + báo cáo PDF & 2 Thumbnail lên Google Drive!`
+              : `✅ Đã upload ${flow.packRes.sourceFiles ?? 0} file từ Ổ 1 lên Google Drive (không tạo Report).`
           );
-          const ok = flow.report.verdict === 'ok';
+          const ok = !flow.report || flow.report.verdict === 'ok';
           shared.finishJob(
             jobId,
             {
-              projectName: tab.camFolder.trim() ? `${showName} / ${tab.camFolder.trim()}` : showName,
-              totalFiles: flow.media.totalFiles,
-              totalBytes: flow.media.totalBytes,
-              drive1Path: pathsToUse.length === 1 ? pathsToUse[0] : source,
+              projectName: reportProjectName,
+              totalFiles: flow.media?.totalFiles ?? flow.packRes.sourceFiles ?? 0,
+              totalBytes: flow.media?.totalBytes ?? flow.packRes.sourceBytes ?? 0,
+              drive1Path: diskTarget,
               drive2BackedUp: false,
               driveUploaded: true,
               driveWebLink: flow.webLink,
-              verdict: flow.report.verdict,
+              verdict: flow.report?.verdict ?? 'ok',
             },
-            ok
+            Boolean(flow.report) && ok
           );
         }
       } catch (err) {
@@ -1263,9 +1302,9 @@ export function CardWorkspace({ tab, active, tabCount, shared, progress, initial
               value={tab.camFolder}
               disabled={busy}
               onChange={(e) => onCamFolderChange(e.target.value.replace(/[<>:"/\\|?*]/g, ''))}
-              placeholder="(up thẳng vào thư mục Drive)"
-              className="bg-transparent text-[13px] text-zinc-100 outline-none w-36 font-semibold disabled:opacity-60"
-              title="Tên thư mục con trên Google Drive cho thẻ này (vd. Cam A, Cam B) + tên trong báo cáo. Trên ổ cứng, app chép vào đúng thư mục đang mở ở Ổ 1 — không tự tạo thư mục."
+              placeholder="(giữ nguyên tên thư mục)"
+              className="bg-transparent text-[13px] text-zinc-100 outline-none w-44 font-semibold disabled:opacity-60"
+              title="Tên thư mục con tùy chọn trên Google Drive (vd. Cam A). Để trống = giữ nguyên tên thư mục đang có trên ổ cứng."
             />
           </div>
         )}
@@ -1282,10 +1321,10 @@ export function CardWorkspace({ tab, active, tabCount, shared, progress, initial
 
         <span className="flex-1" />
 
-        {/* 1. Chế độ nén khi Upload Drive (áp dụng cho cả Ổ 1 ➔ Drive và Ổ 2 ➔ Drive) */}
+        {/* 1. Chế độ nén khi Upload Drive + Nơi lưu file nén + Xóa sau khi up */}
         <div
           className="h-10 inline-flex items-center rounded-lg overflow-hidden border border-[#3a3a46] bg-[#14141a] text-xs"
-          title="Chọn chế độ đóng gói khi bấm Ổ 1 ➔ Drive hoặc Up lên Drive (cả thư mục)"
+          title="Chọn chế độ đóng gói khi bấm Ổ 1 ➔ Drive hoặc Up lên Drive"
         >
           <span className="px-2.5 text-zinc-400 font-semibold border-r border-[#2b2b34] h-full inline-flex items-center">
             Up Drive:
@@ -1309,6 +1348,52 @@ export function CardWorkspace({ tab, active, tabCount, shared, progress, initial
             </button>
           ))}
         </div>
+
+        {shared.uploadPack === 'pack' && shared.packMode !== 'none' && (
+          <div className="h-10 inline-flex items-center gap-1.5 rounded-lg border border-[#3a3a46] bg-[#14141a] px-2.5 text-xs">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                const picked = await window.frameBackup?.pickDirectory('Chọn thư mục lưu file nén (.zip / .7z)');
+                if (picked) shared.setPackOutputDir(picked);
+              }}
+              className="inline-flex items-center gap-1.5 text-zinc-200 hover:text-white font-semibold disabled:opacity-50"
+              title={shared.packOutputDir ? `Nơi lưu file nén: ${shared.packOutputDir}` : 'Chọn nơi lưu file nén (mặc định: thư mục tạm cạnh nguồn)'}
+            >
+              <FolderOpen className="w-3.5 h-3.5 text-purple-400" />
+              <span className="max-w-[130px] truncate">
+                {shared.packOutputDir ? baseNameOf(trimTrailingSeparators(shared.packOutputDir)) ?? shared.packOutputDir : 'Lưu nén: Tạm'}
+              </span>
+            </button>
+            {shared.packOutputDir && (
+              <>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => shared.setPackOutputDir('')}
+                  className="text-zinc-400 hover:text-red-300 p-0.5"
+                  title="Đặt lại về thư mục tạm mặc định"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+                <label
+                  className="inline-flex items-center gap-1 pl-1.5 border-l border-[#2b2b34] text-zinc-300 cursor-pointer select-none"
+                  title="Bật = upload lên Drive xong tự xóa file nén; Tắt = giữ lại file nén ở thư mục đã chọn"
+                >
+                  <input
+                    type="checkbox"
+                    disabled={busy}
+                    checked={shared.deletePackAfterUpload}
+                    onChange={(e) => shared.setDeletePackAfterUpload(e.target.checked)}
+                    className="accent-purple-500 w-3.5 h-3.5"
+                  />
+                  <span>Xóa nén sau up</span>
+                </label>
+              </>
+            )}
+          </div>
+        )}
 
         {/* 2. Chỉ Upload từ Ổ 1 lên Drive (bỏ qua Thẻ & Ổ 2) — hoặc hẹn tự Up khi đang chép Thẻ ➔ Ổ 1 */}
         {copyingCardToD1 ? (
@@ -1350,7 +1435,7 @@ export function CardWorkspace({ tab, active, tabCount, shared, progress, initial
           </button>
         )}
 
-        {/* 3. Chạy tự động toàn bộ chuỗi 4 cột */}
+        {/* 3. Chạy tự động toàn bộ chuỗi (có thể bật/tắt Qua Ổ 2 để chạy 1-click Thẻ ➔ Ổ 1 ➔ Drive) */}
         {watching ? (
           <button
             onClick={() => window.frameBackup?.triggerWatchNow(jobId)}
@@ -1360,23 +1445,51 @@ export function CardWorkspace({ tab, active, tabCount, shared, progress, initial
             ĐÃ CHÉP XONG — CHẠY NGAY
           </button>
         ) : (
-          <button
-            disabled={busy}
-            onClick={() => void handleRunFullPipeline()}
-            title="Chạy tự động trọn gói cả 4 cột: Thẻ nhớ ➔ Ổ 1 ➔ Ổ 2 ➔ Google Drive (+ Báo cáo PDF & Sleep/Shutdown nếu bật)"
-            className="h-10 inline-flex items-center gap-2 px-5 rounded-lg bg-gradient-to-r from-blue-600 to-blue-700 hover:brightness-110 disabled:opacity-50 border border-blue-400/70 text-white font-bold text-sm shadow-lg shadow-blue-950/60 transition"
-          >
-            {cardMode === 'watch' ? <Eye className="w-4 h-4" /> : <Play className="w-4 h-4 fill-current" />}
-            {waitingSlot
-              ? 'ĐANG CHỜ LƯỢT...'
-              : isRunning
-              ? 'ĐANG SAO LƯU...'
-              : cardMode === 'watch'
-              ? 'BẮT ĐẦU CANH Ổ 1'
-              : multiCard
-              ? 'CHẠY CẢ CHUỖI THẺ NÀY'
-              : 'CHẠY CẢ CHUỖI (1➔2➔3➔4)'}
-          </button>
+          <div className="inline-flex items-center gap-1.5">
+            {cardMode !== 'watch' && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setIncludeDrive2((v) => !v)}
+                className={`h-10 inline-flex items-center gap-1.5 px-3 rounded-lg border text-xs font-bold transition disabled:opacity-50 ${
+                  includeDrive2
+                    ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-200 hover:bg-emerald-500/25'
+                    : 'bg-[#23232c] border-[#3e3e4b] text-zinc-400 hover:text-zinc-200'
+                }`}
+                title={
+                  includeDrive2
+                    ? 'Đang bật: Thẻ ➔ Ổ 1 ➔ Ổ 2 ➔ Drive. Bấm để tắt Ổ 2 (chạy thẳng Thẻ ➔ Ổ 1 ➔ Drive).'
+                    : 'Đang tắt Ổ 2: chạy 1-click thẳng Thẻ ➔ Ổ 1 ➔ Drive. Bấm để bật lại Ổ 2.'
+                }
+              >
+                <span className={`w-2 h-2 rounded-full ${includeDrive2 ? 'bg-emerald-400' : 'bg-zinc-500'}`} />
+                Qua Ổ 2
+              </button>
+            )}
+            <button
+              disabled={busy}
+              onClick={() => void handleRunFullPipeline()}
+              title={
+                includeDrive2
+                  ? 'Chạy tự động trọn gói cả 4 cột: Thẻ nhớ ➔ Ổ 1 ➔ Ổ 2 ➔ Google Drive'
+                  : 'Chạy 1-click thẳng từ Thẻ nhớ ➔ Ổ 1 ➔ Google Drive (bỏ qua Ổ 2)'
+              }
+              className="h-10 inline-flex items-center gap-2 px-5 rounded-lg bg-gradient-to-r from-blue-600 to-blue-700 hover:brightness-110 disabled:opacity-50 border border-blue-400/70 text-white font-bold text-sm shadow-lg shadow-blue-950/60 transition"
+            >
+              {cardMode === 'watch' ? <Eye className="w-4 h-4" /> : <Play className="w-4 h-4 fill-current" />}
+              {waitingSlot
+                ? 'ĐANG CHỜ LƯỢT...'
+                : isRunning
+                ? 'ĐANG SAO LƯU...'
+                : cardMode === 'watch'
+                ? 'BẮT ĐẦU CANH Ổ 1'
+                : !includeDrive2
+                ? 'CHẠY (Thẻ ➔ Ổ 1 ➔ Drive)'
+                : multiCard
+                ? 'CHẠY CẢ CHUỖI THẺ NÀY'
+                : 'CHẠY CẢ CHUỖI (1➔2➔3➔4)'}
+            </button>
+          </div>
         )}
       </div>
 

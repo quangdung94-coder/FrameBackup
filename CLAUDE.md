@@ -7,7 +7,7 @@
 - **Ngôn ngữ giao tiếp:** Tiếng Việt (ngắn gọn, rõ ràng).
 
 ## 2. Quy tắc BẮT BUỘC: Notion Hub
-- **Page:** `FrameBackup – Kế hoạch & Tiến độ` — ID: `42279a3a-9c40-816e-8923-f1229b9716f5`
+- **Page:** `FrameBackup` — ID: `42279a3a-9c40-816e-8923-f1229b9716f5`
 - **Đầu phiên:** Đọc cuối trang Notion trên để nắm thay đổi mới nhất và trạng thái Git.
 - **Cuối mỗi việc (fix bug / tính năng / refactor / build / push):** Tự động append mục mới lên trang Notion gồm: thay đổi & file đã sửa, kết quả `typecheck` / `build` / `dist:*`, trạng thái Git, việc tiếp theo.
 
@@ -38,8 +38,11 @@ npm run dist:mac     # Đóng gói macOS .dmg (release/, --publish never)
   - `hooks/`: `useFilePane`, `useExplorerList`, `useRowSelection`, `useFolderNav`, `useColumnLayout`, `useDropZone`, `useActivityLog`, `useSpecialFolders`, `useTreePref`, `useLatestRef`.
   - `lib/`: `storage`, `cardAnalysis`, `uploadPlan`, `dragData`, `fileMenu`, `globalMenu`, `mediaStore`, `paneLayout`, `paths`, `progressStore`, `sidecar`, `time`, `viewMenu`, `demo`.
 
-## 5. Lưu ý an toàn
+## 5. Lưu ý an toàn & Thư mục bản dựng
 - **Không tự ý `git push`** khi user chưa yêu cầu.
 - **Không bao giờ commit** `build/google-oauth-client.json`, `credentials.json`, API key hay token.
+- **Thư mục lưu bản dựng (KHÔNG commit lên Git):**
+  - `01_Phat hanh/`: Chứa các bản phát hành sạch (full release) cho Windows (`.exe`) và macOS (`.dmg`).
+  - `02_Ban va/`: Chứa các bản vá (patch build) cho Windows (`.exe`) và macOS (`.dmg`).
 - Luôn chạy `npm run typecheck` và `npm run build` sau khi sửa `src/` hoặc `electron/`.
 - Trên Windows PowerShell 5.1 không dùng `&&`; dùng `npm run typecheck; if ($LASTEXITCODE -eq 0) { npm run build }`.

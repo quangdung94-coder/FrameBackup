@@ -57,7 +57,64 @@ async function testArchive(archivePath: string, cwd: string, signal: AbortSignal
   await run7za(['t', '-bsp1', archivePath], cwd, signal, onPercent);
 }
 
-async function resolveSafePackStagingDir(sourceDir: string, safeProj: string): Promise<string> {
+const PACK_TEMP_DIR_NAME = '.framebackup_pack_tmp';
+
+/**
+ * Dọn các thư mục tạm `.framebackup_pack_tmp` còn sót từ phiên trước khi mở app.
+ * Chỉ xóa đúng thư mục tên `.framebackup_pack_tmp` ở gốc các ổ cố định (hoặc sâu 1 cấp), không đụng file người dùng.
+ */
+export async function cleanupOrphanPackTempDirs(): Promise<number> {
+  let removed = 0;
+  try {
+    const drives = await listSystemDrives();
+    const roots = drives.filter((d) => !d.isRemovable && d.mountPath).map((d) => d.mountPath);
+    for (const root of roots) {
+      const topTmp = path.join(root, PACK_TEMP_DIR_NAME);
+      try {
+        const st = await fsp.stat(topTmp);
+        if (st.isDirectory()) {
+          await fsp.rm(topTmp, { recursive: true, force: true });
+          removed += 1;
+        }
+      } catch {
+        // Không tồn tại hoặc không có quyền — bỏ qua
+      }
+      try {
+        const dirents = await fsp.readdir(root, { withFileTypes: true });
+        for (const d of dirents) {
+          if (!d.isDirectory() || d.name === PACK_TEMP_DIR_NAME) continue;
+          const nestedTmp = path.join(root, d.name, PACK_TEMP_DIR_NAME);
+          try {
+            const st = await fsp.stat(nestedTmp);
+            if (st.isDirectory()) {
+              await fsp.rm(nestedTmp, { recursive: true, force: true });
+              removed += 1;
+            }
+          } catch {
+            // Bỏ qua
+          }
+        }
+      } catch {
+        // Bỏ qua
+      }
+    }
+  } catch {
+    // Bỏ qua lỗi đọc danh sách ổ lúc khởi động
+  }
+  return removed;
+}
+
+async function resolveSafePackStagingDir(
+  sourceDir: string,
+  safeProj: string,
+  packOutputDir?: string
+): Promise<string> {
+  const customDir = packOutputDir?.trim();
+  if (customDir && !(await isOnRemovableDrive(customDir))) {
+    const resolvedCustom = path.resolve(customDir);
+    await fsp.mkdir(resolvedCustom, { recursive: true });
+    return resolvedCustom;
+  }
   if (await isOnRemovableDrive(sourceDir)) {
     const tmp = osStagingDir(safeProj);
     await fsp.mkdir(tmp, { recursive: true });
@@ -68,7 +125,7 @@ async function resolveSafePackStagingDir(sourceDir: string, safeProj: string): P
   const resolvedSource = path.resolve(sourceDir);
   const parentOfSource = path.dirname(resolvedSource);
   if (parentOfSource && parentOfSource !== resolvedSource) {
-    const sameDriveStaging = path.join(parentOfSource, '.framebackup_pack_tmp', safeProj);
+    const sameDriveStaging = path.join(parentOfSource, PACK_TEMP_DIR_NAME, safeProj);
     try {
       await fsp.mkdir(sameDriveStaging, { recursive: true });
       return sameDriveStaging;
@@ -89,7 +146,7 @@ export async function packageForDrive(
   const { signal } = jobController;
 
   const safeProj = toSafeAsciiName(req.projectName);
-  const stagingDir = await resolveSafePackStagingDir(req.sourceDir, safeProj);
+  const stagingDir = await resolveSafePackStagingDir(req.sourceDir, safeProj, req.packOutputDir);
 
   let tempListFile: string | null = null;
   let currentArchivePath: string | null = null;

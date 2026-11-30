@@ -58,6 +58,10 @@ export interface SharedWorkspace {
   openDriveAuth: () => void;
   uploadPack: UploadPackChoice;
   setUploadPack: (v: UploadPackChoice) => void;
+  packOutputDir: string;
+  setPackOutputDir: (v: string) => void;
+  deletePackAfterUpload: boolean;
+  setDeletePackAfterUpload: (v: boolean) => void;
   layout: ReturnType<typeof useColumnLayout>;
   activityLogs: { id: number; time: string; text: string; level: 'info' | 'success' | 'warn' | 'error' }[];
   showToast: (msg: string) => void;

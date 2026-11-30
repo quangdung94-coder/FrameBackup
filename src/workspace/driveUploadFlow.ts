@@ -35,6 +35,8 @@ export interface PackUploadReportParams {
   /** Thư mục Ổ 2 dùng cho báo cáo (nếu có). */
   reportDrive2Dir?: string;
   stagingName: string;
+  /** Tên hiển thị trên tiêu đề báo cáo PDF/TXT (ưu tiên tên thư mục trên ổ khi không nhập tên máy). */
+  reportProjectName?: string;
   camFolder: string;
   packMode: PackMode;
   selectedFilePaths?: string[];
@@ -69,26 +71,32 @@ export async function runPackUploadAndReport(p: PackUploadReportParams): Promise
   const { shared, progress, jobId } = p;
   const notes = [...p.notes];
   const camSub = p.camFolder.trim();
+  const skipReport = shared.postAction === 'upload-only-no-report';
 
-  // Bước 3a: trích xuất Thumbnail đầu/cuối
-  progress.set({
-    step3: { jobId, status: 'scanning', percent: 5, message: 'Đang trích xuất Thumbnail Shot đầu & cuối...' },
-  });
-  const media = await api.inspectAndBuildReport({
-    jobId,
-    projectName: p.stagingName,
-    sourceDir: p.sourceDir,
-    selectedFilePaths: p.selectedFilePaths,
-  });
-  p.onMediaReport(media);
+  // Bước 3a: trích xuất Thumbnail đầu/cuối (bỏ qua nếu chọn "Chỉ Up Drive - không Report")
+  let media: MediaReportResult | undefined;
+  if (!skipReport) {
+    progress.set({
+      step3: { jobId, status: 'scanning', percent: 5, message: 'Đang trích xuất Thumbnail Shot đầu & cuối...' },
+    });
+    media = await api.inspectAndBuildReport({
+      jobId,
+      projectName: p.stagingName,
+      sourceDir: p.sourceDir,
+      selectedFilePaths: p.selectedFilePaths,
+    });
+    p.onMediaReport(media);
+  }
 
   // Bước 3b: đóng gói (toàn bộ thư mục hoặc đúng các file chọn lọc)
+  const customPackDir = shared.packOutputDir.trim() || undefined;
   const packRes = await api.packageForDrive({
     jobId,
     projectName: p.stagingName,
     sourceDir: p.sourceDir,
     packMode: p.packMode,
     selectedFilePaths: p.selectedFilePaths,
+    packOutputDir: customPackDir,
   });
   if (!packRes.success) {
     if (packRes.error !== CANCELLED) shared.showToast(`❌ Lỗi đóng gói: ${packRes.error}`);
@@ -106,13 +114,17 @@ export async function runPackUploadAndReport(p: PackUploadReportParams): Promise
   let targetFolderId: string | null = null;
   let webLink: string | undefined;
 
+  // Nếu lưu vào thư mục tạm mặc định (.framebackup_pack_tmp) => luôn dọn sau khi up.
+  // Nếu anh tự chọn thư mục lưu file nén => chỉ xóa khi bật "Xóa file nén sau khi up".
+  const shouldCleanupArchives = !customPackDir || shared.deletePackAfterUpload;
+
   if (canUpload && folderId) {
     const upRes = await api.uploadToGoogleDrive({
       jobId,
       parentFolderId: folderId,
       createProjectSubfolder: camSub || undefined,
-      items: buildDriveUploadItems([media.firstShot, media.lastShot], packRes, p.sourceDir),
-      cleanupArchivePaths: packRes.archivePaths,
+      items: buildDriveUploadItems(media ? [media.firstShot, media.lastShot] : [], packRes, p.sourceDir),
+      cleanupArchivePaths: shouldCleanupArchives ? packRes.archivePaths : undefined,
     });
     if (upRes.success) {
       targetFolderId = upRes.targetFolderId;
@@ -133,10 +145,15 @@ export async function runPackUploadAndReport(p: PackUploadReportParams): Promise
     }
   }
 
+  if (skipReport || !media) {
+    return { media, packRes, driveInfo, report: undefined, webLink, canUpload };
+  }
+
   // Bước 4b: Tạo báo cáo cuối (PDF + TXT) rồi upload kèm lên Drive
+  const defaultTitle = camSub ? `${shared.projectName} · ${camSub}` : shared.projectName;
   const report = await api.buildBackupReport({
     jobId,
-    projectName: camSub ? `${shared.projectName} · ${camSub}` : shared.projectName,
+    projectName: p.reportProjectName || defaultTitle,
     shootDate: shared.targetDate,
     drive1Dir: p.reportDrive1Dir ?? p.sourceDir,
     drive2Dir: p.reportDrive2Dir,

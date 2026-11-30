@@ -212,6 +212,8 @@ export interface PackageRequest {
   packMode: PackMode;
   /** Nếu truyền, chỉ đóng gói đúng các file / thư mục con được chọn trong `sourceDir`. */
   selectedFilePaths?: string[];
+  /** Thư mục tùy chọn để lưu file nén (.zip / .7z). Bỏ trống = dùng thư mục tạm cạnh nguồn. */
+  packOutputDir?: string;
 }
 
 export interface PackageProgressEvent {

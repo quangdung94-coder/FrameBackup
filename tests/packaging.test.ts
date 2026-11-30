@@ -99,4 +99,19 @@ describe('packagingService', () => {
     expect(res.sourceFiles).toBe(1);
     expect(res.looseFilePaths).toEqual([todayClip]);
   });
+
+  it('writes archive to custom packOutputDir when specified', async () => {
+    const src = path.join(tmpRoot, 'ShowCustomOut');
+    const customOut = path.join(tmpRoot, 'CustomArchives');
+    await fsp.mkdir(src, { recursive: true });
+    await fsp.writeFile(path.join(src, 'img1.jpg'), Buffer.from('photo-data'));
+
+    const res = await packageForDrive(
+      { projectName: 'CustomOutShow', sourceDir: src, packMode: 'zip-store', packOutputDir: customOut },
+      () => {}
+    );
+    expect(res.success).toBe(true);
+    expect(res.archivePaths).toHaveLength(1);
+    expect(path.dirname(res.archivePaths[0])).toBe(customOut);
+  });
 });
