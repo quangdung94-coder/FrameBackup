@@ -187,6 +187,8 @@ export function PipelineBar({
           className={`bg-[#1a1a20] border rounded-lg px-3.5 py-2.5 flex flex-col gap-2 ${
             step3Progress?.status === 'completed'
               ? 'border-emerald-500/50 bg-emerald-950/10'
+              : step3Progress?.status === 'error'
+              ? 'border-red-500/70 bg-red-950/20'
               : step3Progress && ['scanning', 'packing'].includes(step3Progress.status)
               ? 'border-amber-400 bg-amber-950/15'
               : 'border-[#2e2e38]'
@@ -201,12 +203,19 @@ export function PipelineBar({
           <div className="h-2.5 bg-[#272732] rounded-full overflow-hidden">
             <div
               className={`h-full origin-left transition-transform duration-200 ease-out will-change-transform ${
-                step3Progress?.status === 'completed' ? 'bg-emerald-500' : 'bg-amber-500'
+                step3Progress?.status === 'completed'
+                  ? 'bg-emerald-500'
+                  : step3Progress?.status === 'error'
+                  ? 'bg-red-500'
+                  : 'bg-amber-500'
               }`}
               style={{ transform: `scaleX(${(step3Progress?.percent ?? 0) / 100})` }}
             />
           </div>
-          <div className="text-xs text-zinc-400 truncate">
+          <div
+            className={`text-xs truncate ${step3Progress?.status === 'error' ? 'text-red-300' : 'text-zinc-400'}`}
+            title={step3Progress ? step3Progress.message : undefined}
+          >
             {step3Progress ? step3Progress.message : 'Zip Store (Ảnh) + Cắt 2 Thumbnail đầu/cuối'}
           </div>
         </div>

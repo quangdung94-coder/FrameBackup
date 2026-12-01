@@ -114,4 +114,21 @@ describe('packagingService', () => {
     expect(res.archivePaths).toHaveLength(1);
     expect(path.dirname(res.archivePaths[0])).toBe(customOut);
   });
+
+  it('packages files inside folders with Vietnamese accents via -scsUTF-8', async () => {
+    const parent = path.join(tmpRoot, 'Thôi Nôi Trí Anh (Misa)');
+    const sub = path.join(parent, 'Ảnh Cưới');
+    await fsp.mkdir(sub, { recursive: true });
+    await fsp.writeFile(path.join(sub, 'C0001_Đám_Hỏi.jpg'), Buffer.from('vn-photo-data'));
+
+    const res = await packageForDrive(
+      { projectName: 'ThoiNoi', sourceDir: parent, packMode: 'zip-store', selectedFilePaths: [sub] },
+      () => {}
+    );
+    expect(res.error).toBeUndefined();
+    expect(res.success).toBe(true);
+    expect(res.sourceFiles).toBe(1);
+    expect(res.archivePaths).toHaveLength(1);
+    for (const ap of res.archivePaths) await fsp.unlink(ap).catch(() => {});
+  });
 });
